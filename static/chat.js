@@ -398,6 +398,7 @@ function connectWS() {
     ws.onopen = () => {
         console.log('[WS] Connected');
         setStatus('已連線', 'connected');
+        isProcessing = false;
         sendBtn.disabled = !inputEl.value.trim();
         reconnectDelay = 1000;
     };
@@ -482,6 +483,9 @@ function handleMessage(data) {
             }
             currentCmdBlock = null;
             currentCmdText = '';
+            setStatus('已連線', 'connected');
+            isProcessing = false;
+            sendBtn.disabled = !inputEl.value.trim();
             scrollToBottom();
             break;
 

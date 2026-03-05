@@ -55,8 +55,73 @@ get_local_ip() {
     fi
 }
 
+# ── Helper: check if we can use sudo ─────────────────────
+can_sudo() {
+    # 如果是 root 就不需要 sudo
+    if [ "$(id -u)" -eq 0 ]; then
+        return 0
+    fi
+    # 檢查 sudo 是否可用
+    if command -v sudo &>/dev/null; then
+        return 0
+    fi
+    return 1
+}
+
+# ── Helper: run with sudo if needed ──────────────────────
+run_privileged() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo &>/dev/null; then
+        sudo "$@"
+    else
+        echo -e "  ${RED}❌ 需要 root 權限但 sudo 不可用${NC}"
+        return 1
+    fi
+}
+
 # ── Helper: detect user's home dir ───────────────────────
 USER_HOME="$HOME"
+
+# ══════════════════════════════════════════════════════════
+# Step 0: 安裝系統依賴（Linux）
+# ══════════════════════════════════════════════════════════
+if [ "$OS" = "Linux" ]; then
+    echo -e "${BLUE}[0/${TOTAL_STEPS}] 檢查系統依賴（Linux）${NC}"
+    NEED_APT_UPDATE=false
+    PKGS_TO_INSTALL=""
+
+    # 檢查 python3-venv
+    if ! python3 -m venv --help &>/dev/null 2>&1; then
+        PY_VER=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null || echo "3")
+        PKGS_TO_INSTALL="python${PY_VER}-venv"
+        NEED_APT_UPDATE=true
+    fi
+
+    # 檢查 Node.js / npm（Claude CLI 需要）
+    if ! command -v npm &>/dev/null && ! command -v node &>/dev/null; then
+        PKGS_TO_INSTALL="$PKGS_TO_INSTALL nodejs npm"
+        NEED_APT_UPDATE=true
+    fi
+
+    if [ -n "$PKGS_TO_INSTALL" ]; then
+        echo -e "  ${YELLOW}需要安裝: ${PKGS_TO_INSTALL}${NC}"
+        if can_sudo; then
+            if [ "$NEED_APT_UPDATE" = true ]; then
+                run_privileged apt-get update -qq
+            fi
+            run_privileged apt-get install -y -qq $PKGS_TO_INSTALL
+            echo -e "  ${GREEN}✅ 系統依賴安裝完成${NC}"
+        else
+            echo -e "  ${RED}❌ 無法自動安裝，請手動執行:${NC}"
+            echo -e "     ${YELLOW}sudo apt-get install -y ${PKGS_TO_INSTALL}${NC}"
+            exit 1
+        fi
+    else
+        echo -e "  ${GREEN}✅ 系統依賴已齊全${NC}"
+    fi
+    echo ""
+fi
 
 # ══════════════════════════════════════════════════════════
 # Step 1: Auto-detect / install Claude CLI
@@ -71,35 +136,37 @@ else
     echo -e "  ${YELLOW}⚠️ 找不到 Claude CLI，嘗試自動安裝...${NC}"
 
     if command -v npm &>/dev/null; then
+        # 先嘗試普通安裝，失敗則用 sudo
         echo -e "  ${DIM}npm install -g @anthropic-ai/claude-code${NC}"
-        npm install -g @anthropic-ai/claude-code 2>&1 | tail -3
-        CLAUDE_CLI_PATH=$(find_claude_cli)
+        if npm install -g @anthropic-ai/claude-code 2>&1 | tail -3; then
+            CLAUDE_CLI_PATH=$(find_claude_cli)
+        fi
+
+        # 如果普通安裝失敗，用 sudo 重試
+        if [ -z "$CLAUDE_CLI_PATH" ] && can_sudo; then
+            echo -e "  ${YELLOW}⚠️ 權限不足，使用 sudo 重試...${NC}"
+            run_privileged npm install -g @anthropic-ai/claude-code 2>&1 | tail -3
+            CLAUDE_CLI_PATH=$(find_claude_cli)
+        fi
+
         if [ -n "$CLAUDE_CLI_PATH" ]; then
             CLAUDE_VER=$("$CLAUDE_CLI_PATH" --version 2>/dev/null || echo "")
             echo -e "  ${GREEN}✅ 安裝成功: ${CLAUDE_CLI_PATH} (${CLAUDE_VER})${NC}"
         else
-            echo -e "  ${RED}❌ npm install 完成但找不到 claude，請手動確認${NC}"
+            echo -e "  ${RED}❌ Claude CLI 安裝失敗，請手動安裝:${NC}"
+            echo -e "     ${YELLOW}sudo npm install -g @anthropic-ai/claude-code${NC}"
             CLAUDE_CLI_PATH="/usr/local/bin/claude"
-        fi
-    elif command -v npx &>/dev/null; then
-        echo -e "  ${YELLOW}⚠️ 找到 npx 但沒有 npm，嘗試 npx 安裝...${NC}"
-        npx -y @anthropic-ai/claude-code --version 2>/dev/null || true
-        CLAUDE_CLI_PATH=$(find_claude_cli)
-        if [ -z "$CLAUDE_CLI_PATH" ]; then
-            CLAUDE_CLI_PATH="/usr/local/bin/claude"
-            echo -e "  ${RED}❌ 安裝失敗，請手動安裝:${NC}"
-            echo -e "     ${YELLOW}npm install -g @anthropic-ai/claude-code${NC}"
         fi
     else
-        echo -e "  ${RED}❌ 找不到 npm / npx，無法自動安裝 Claude CLI${NC}"
+        echo -e "  ${RED}❌ 找不到 npm，無法自動安裝 Claude CLI${NC}"
         echo -e "     請先安裝 Node.js: ${YELLOW}https://nodejs.org/${NC}"
-        echo -e "     然後執行: ${YELLOW}npm install -g @anthropic-ai/claude-code${NC}"
+        echo -e "     然後執行: ${YELLOW}sudo npm install -g @anthropic-ai/claude-code${NC}"
         CLAUDE_CLI_PATH="/usr/local/bin/claude"
     fi
 fi
 
 # ══════════════════════════════════════════════════════════
-# Step 2: 檢查 ANTHROPIC_API_KEY
+# Step 2: 檢查 / 互動設定 ANTHROPIC_API_KEY
 # ══════════════════════════════════════════════════════════
 echo -e "${BLUE}[2/${TOTAL_STEPS}] 檢查 ANTHROPIC_API_KEY${NC}"
 
@@ -109,6 +176,10 @@ if [ -n "$ANTHROPIC_API_KEY" ]; then
     HAS_API_KEY=true
 fi
 # 檢查 shell rc 檔案
+SHELL_RC="$USER_HOME/.bashrc"
+if [ -n "$ZSH_VERSION" ] || [ "$SHELL" = "/bin/zsh" ]; then
+    SHELL_RC="$USER_HOME/.zshrc"
+fi
 for rc in "$USER_HOME/.zshrc" "$USER_HOME/.bashrc" "$USER_HOME/.profile"; do
     if [ -f "$rc" ] && grep -q "ANTHROPIC_API_KEY" "$rc" 2>/dev/null; then
         HAS_API_KEY=true
@@ -121,14 +192,18 @@ if [ "$HAS_API_KEY" = true ]; then
 else
     echo -e "  ${YELLOW}⚠️ ANTHROPIC_API_KEY 尚未設定${NC}"
     echo -e "  ${DIM}Claude Code 需要 API Key 才能運作。${NC}"
-    echo -e "  ${DIM}請在 shell 設定檔中加入:${NC}"
-
-    SHELL_RC="$USER_HOME/.bashrc"
-    if [ -n "$ZSH_VERSION" ] || [ "$SHELL" = "/bin/zsh" ]; then
-        SHELL_RC="$USER_HOME/.zshrc"
-    fi
-    echo -e "  ${YELLOW}echo 'export ANTHROPIC_API_KEY=sk-ant-...' >> ${SHELL_RC}${NC}"
+    echo -e "  ${DIM}從 https://console.anthropic.com/settings/keys 取得${NC}"
     echo ""
+    read -rp "  請輸入 ANTHROPIC_API_KEY（直接 Enter 跳過，稍後再設定）: " INPUT_KEY
+    if [ -n "$INPUT_KEY" ]; then
+        echo "export ANTHROPIC_API_KEY=${INPUT_KEY}" >> "$SHELL_RC"
+        export ANTHROPIC_API_KEY="$INPUT_KEY"
+        HAS_API_KEY=true
+        echo -e "  ${GREEN}✅ 已寫入 ${SHELL_RC}${NC}"
+    else
+        echo -e "  ${YELLOW}⏭️ 跳過，稍後請手動設定:${NC}"
+        echo -e "  ${YELLOW}echo 'export ANTHROPIC_API_KEY=sk-ant-...' >> ${SHELL_RC}${NC}"
+    fi
 fi
 
 # ══════════════════════════════════════════════════════════
@@ -330,7 +405,7 @@ if [ -n "$CLAUDE_VER" ]; then
     echo -e "  ${GREEN}✅ Claude Code: ${CLAUDE_VER}${NC}"
 else
     echo -e "  ${RED}❌ 找不到 Claude CLI，請確認已安裝${NC}"
-    echo -e "     安裝: ${YELLOW}npm install -g @anthropic-ai/claude-code${NC}"
+    echo -e "     安裝: ${YELLOW}sudo npm install -g @anthropic-ai/claude-code${NC}"
 fi
 
 # ══════════════════════════════════════════════════════════
