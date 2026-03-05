@@ -1,0 +1,10 @@
+# Claude Web Chat Bridge
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+websockets>=13.0
+python-dotenv>=1.0.0
+aiosqlite>=0.20.0
+
+# MCP Servers（jira-query）
+requests>=2.31.0
+mcp[cli]>=1.0.0

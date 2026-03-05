@@ -1,0 +1,23 @@
+# 環境設定（含密碼，不進 git）
+.env
+mcp-servers/*/.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# SQLite 資料庫
+data/
+
+# Logs
+*.log
+*.err
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
