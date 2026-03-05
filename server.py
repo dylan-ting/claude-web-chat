@@ -64,6 +64,10 @@ ALLOWED_COMMANDS: list[str] = [
 ]
 SHELL_PATH: str = os.environ.get("SHELL_PATH", os.environ.get("SHELL", "/bin/bash"))
 CMD_TIMEOUT: int = int(os.environ.get("CMD_TIMEOUT", "60"))
+CLAUDE_ALLOWED_TOOLS: str = os.environ.get(
+    "CLAUDE_ALLOWED_TOOLS",
+    "mcp__jira-query__search_jira,mcp__jira-query__get_jira_ticket",
+)
 
 if not AUTH_PASSWORD:
     print("\033[31m❌ AUTH_PASSWORD 未設定！請在 .env 中設定密碼。\033[0m")
@@ -596,6 +600,13 @@ async def run_claude_streaming(
         "--output-format", "stream-json",
         "--verbose",
     ]
+
+    # 自動授權 MCP 工具（免互動審核）
+    if CLAUDE_ALLOWED_TOOLS:
+        for tool in CLAUDE_ALLOWED_TOOLS.split(","):
+            tool = tool.strip()
+            if tool:
+                cmd.extend(["--allowedTools", tool])
 
     # 檢查是否有 Claude session ID 可以 --resume
     session = await db_get_session(session_id)
