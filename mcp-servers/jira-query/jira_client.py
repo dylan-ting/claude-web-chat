@@ -13,6 +13,9 @@ from config import JiraConfig
 
 logger = logging.getLogger(__name__)
 
+# requests timeout: (connect, read) — 避免 Jira API hang 住整個 MCP server
+REQUEST_TIMEOUT = (10, 30)
+
 # Jira API 搜尋時要取回的欄位
 BASIC_FIELDS = ["summary", "status", "issuetype"]
 DETAIL_FIELDS = BASIC_FIELDS + [
@@ -110,6 +113,7 @@ class JiraClient:
             response = self.session.post(
                 f"{self.config.api_url}/search/jql",
                 json=payload,
+                timeout=REQUEST_TIMEOUT,
             )
             response.raise_for_status()
             data = response.json()
@@ -139,6 +143,7 @@ class JiraClient:
         response = self.session.get(
             f"{self.config.api_url}/issue/{ticket_key}",
             params={"fields": DETAIL_FIELDS},
+            timeout=REQUEST_TIMEOUT,
         )
         response.raise_for_status()
         issue = response.json()
